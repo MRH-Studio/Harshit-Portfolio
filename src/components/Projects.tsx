@@ -29,7 +29,7 @@ const projects = [
     tags: ["Featured", "React", "Frontend"],
     techStack: ["React", "Tailwind CSS", "Vite"],
     githubUrl: "https://github.com/harshu64325/ccn-glow-folio",
-    liveUrl: "https://ccn-glow-folio.vercel.app",
+    liveUrl: "https://mrh408520.netlify.app/",
     featured: true,
   },
   {
