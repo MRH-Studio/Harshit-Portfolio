@@ -1,5 +1,5 @@
 
-name: Build and Deploy
+name: Build and Deploy Portfolio
 
 on:
   push:
@@ -8,29 +8,41 @@ on:
 
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-deploy:
     runs-on: self-hosted
 
     steps:
-      - name: Checkout Code
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Build Docker Image
         run: |
           docker build \
+            --pull \
             -t portfolio-app:latest \
             -f Dockerfile/Dockerfile .
 
-      - name: Stop Existing Container
+      - name: Verify Docker Image
+        run: |
+          docker image inspect portfolio-app:latest
+
+      - name: Stop Previous Portfolio
         run: |
           docker stop portfolio-container || true
           docker rm portfolio-container || true
 
-      - name: Run New Container
+      - name: Deploy Portfolio
         run: |
           docker run -d \
             --restart unless-stopped \
             --name portfolio-container \
             -p 1707:80 \
             portfolio-app:latest
+
+      - name: Verify Deployment
+        run: |
+          docker ps --filter name=portfolio-container
