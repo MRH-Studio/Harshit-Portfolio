@@ -1,0 +1,31 @@
+
+name: Build Portfolio Docker Image
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker Image
+        run: |
+          docker build -t harshit-portfolio:latest .
+
+      - name: Export Docker Image
+        run: |
+          docker save harshit-portfolio:latest -o harshit-portfolio.tar
+
+      - name: Upload Image Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: harshit-portfolio-image
+          path: harshit-portfolio.tar
+          retention-days: 7
