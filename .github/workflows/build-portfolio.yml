@@ -7,25 +7,43 @@ on:
       - main
   workflow_dispatch:
 
+env:
+  IMAGE_NAME: harshit-portfolio
+  IMAGE_TAG: latest
+
 jobs:
   build:
+    name: Build and Export Docker Image
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Build Docker Image
         run: |
-          docker build -t harshit-portfolio:latest .
+          docker build \
+            --pull \
+            --tag ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }} \
+            .
+
+      - name: Verify Docker Image
+        run: |
+          docker image inspect ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
 
       - name: Export Docker Image
         run: |
-          docker save harshit-portfolio:latest -o harshit-portfolio.tar
+          docker save \
+            ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }} \
+            --output ${{ env.IMAGE_NAME }}.tar
 
-      - name: Upload Image Artifact
+      - name: Upload Docker Image Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: harshit-portfolio-image
-          path: harshit-portfolio.tar
+          name: ${{ env.IMAGE_NAME }}-image
+          path: ${{ env.IMAGE_NAME }}.tar
           retention-days: 7
+          if-no-files-found: error
