@@ -1,16 +1,18 @@
 
-# Stage 1: Build React Application
+# Stage 1: Build Vite Application
 FROM node:22-alpine AS builder
 
 WORKDIR /app
 
 COPY package*.json ./
+
 RUN npm ci
 
 COPY . .
+
 RUN npm run build
 
-# Stage 2: Nginx Production Server
+# Stage 2: Production Nginx Server
 FROM nginx:alpine
 
 COPY --from=builder /app/dist /usr/share/nginx/html
