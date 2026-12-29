@@ -1,7 +1,7 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci --no-audit --no-fund
+RUN --mount=type=cache,id=portfolio-npm,target=/root/.npm npm ci --prefer-offline --maxsockets=5 --fetch-retries=4 --no-audit --no-fund
 COPY . .
 RUN npm run build
 
@@ -9,8 +9,8 @@ FROM node:24-bookworm-slim AS runtime
 ENV NODE_ENV=production PORT=80 DATA_DIR=/data
 WORKDIR /app
 COPY package*.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY --from=build /app/dist ./dist
+RUN --mount=type=cache,id=portfolio-npm,target=/root/.npm npm ci --offline --omit=dev --no-audit --no-fund
 COPY backend ./backend
 COPY src/data ./src/data
 COPY src/assets ./src/assets
