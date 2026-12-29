@@ -1,7 +1,11 @@
+FROM scratch AS npm-cache
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
-RUN --mount=type=cache,id=portfolio-npm,target=/root/.npm npm ci --prefer-offline --maxsockets=5 --fetch-retries=4 --no-audit --no-fund
+RUN --mount=from=npm-cache,target=/packages --mount=type=cache,id=portfolio-npm,target=/root/.npm \
+    if [ -f /packages/packages.tar ]; then \
+      tar -xf /packages/packages.tar -C /root/.npm && npm ci --offline --no-audit --no-fund; \
+    else npm ci --prefer-offline --no-audit --no-fund; fi
 COPY . .
 RUN npm run build
 
