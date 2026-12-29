@@ -1,0 +1,123 @@
+name: Build and Deploy Portfolio
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: portfolio-production
+  cancel-in-progress: false
+jobs:
+  build-deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    env:
+      PUBLIC_BASE_URL: https://harshit-portfolio.themrhstudio.dpdns.org
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production image
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="portfolio-app:candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker build -t "$candidate" .
+          docker run --rm --entrypoint node "$candidate" --check backend/server.js
+          echo "CANDIDATE=$candidate" >> "$GITHUB_ENV"
+      - name: Validate configuration and persistent storage
+        shell: bash
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          MONGODB_DB_NAME: ${{ secrets.MONGODB_DB_NAME || 'mrh_portfolio' }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          ADMIN_INITIAL_PASSWORD: ${{ secrets.ADMIN_INITIAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${MONGODB_URI:?Missing repository secret MONGODB_URI}"
+          test "${#SESSION_SECRET}" -ge 32
+          docker run --rm -i -e MONGODB_URI -e MONGODB_DB_NAME -e ADMIN_EMAIL -e ADMIN_INITIAL_PASSWORD --entrypoint node "$CANDIDATE" --input-type=module - <<'JS'
+          import { MongoClient } from "mongodb";
+          const e = process.env;
+          const client = new MongoClient(e.MONGODB_URI,{serverSelectionTimeoutMS:8000});
+          try {
+            await client.connect();
+            const db = client.db(e.MONGODB_DB_NAME);
+            await db.command({ping:1});
+            if (!(await db.collection("admins").findOne({}, {projection:{_id:1}})) &&
+                (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e.ADMIN_EMAIL) ||
+                 e.ADMIN_INITIAL_PASSWORD.length < 12 || Buffer.byteLength(e.ADMIN_INITIAL_PASSWORD)>72)) {
+              throw new Error("Initial administrator credentials required");
+            }
+          } catch { console.error("External database or initial administrator configuration failed validation."); process.exitCode=1; }
+          finally { await client.close(); }
+          JS
+          data=/home/mrh123/data/Project-5
+          if [[ ! -d "$data" ]]; then
+            docker run --rm --user 0 -v "$data:/data" --entrypoint chown "$CANDIDATE" node:node /data
+          fi
+          docker run --rm --mount "type=bind,src=$data,dst=/data" --entrypoint sh "$CANDIDATE" -c 'test -w /data'
+      - name: Deploy and verify through the public domain
+        shell: bash
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          MONGODB_DB_NAME: ${{ secrets.MONGODB_DB_NAME || 'mrh_portfolio' }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          ADMIN_INITIAL_PASSWORD: ${{ secrets.ADMIN_INITIAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          name=portfolio-container
+          previous="portfolio-rollback-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          release="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          rollback() {
+            result=$?
+            trap - EXIT
+            if (( result != 0 )); then
+              if [[ "$(docker inspect -f '{{index .Config.Labels "portfolio.release"}}' "$name" 2>/dev/null || true)" == "$release" ]]; then
+                docker rm -f "$name"
+              fi
+              if docker container inspect "$previous" >/dev/null 2>&1; then
+                docker rename "$previous" "$name"
+                docker start "$name"
+                echo "Previous portfolio container restored."
+              fi
+            fi
+            exit "$result"
+          }
+          trap rollback EXIT
+          if docker container inspect "$name" >/dev/null 2>&1; then
+            docker rename "$name" "$previous"
+            docker stop "$previous"
+          fi
+          docker run -d --name "$name" --label "portfolio.release=$release" --restart unless-stopped \
+            --log-opt max-size=5m --log-opt max-file=3 --publish 1707:80 \
+            --mount type=bind,src=/home/mrh123/data/Project-5,dst=/data \
+            -e MONGODB_URI -e MONGODB_DB_NAME -e SESSION_SECRET -e PUBLIC_BASE_URL \
+            -e ADMIN_EMAIL -e ADMIN_INITIAL_PASSWORD "$CANDIDATE"
+          for i in {1..30}; do
+            [[ "$(docker inspect -f '{{.State.Health.Status}}' "$name")" == healthy ]] && break
+            sleep 3
+          done
+          test "$(docker inspect -f '{{.State.Health.Status}}' "$name")" = healthy
+          docker exec -i "$name" node --input-type=module - <<'JS'
+          import { readFile } from "node:fs/promises";
+          const base = process.env.PUBLIC_BASE_URL;
+          const get = async path => {
+            const r = await fetch(base + path, {signal: AbortSignal.timeout(12000), redirect:"error", cache:"no-store"});
+            if (!r.ok) throw Error(path + " returned " + r.status);
+            return r;
+          };
+          const index = await readFile("dist/index.html","utf8");
+          const bundle = index.match(/src="(\/assets\/[^"]+\.js)"/)[1];
+          for (const path of ["/","/admin/login"]) {
+            if (!(await (await get(path)).text()).includes(bundle)) throw Error("Unexpected release at "+path);
+          }
+          await get(bundle);
+          if ((await (await get("/health")).json()).status !== "healthy") throw Error("Database health check failed");
+          if (!Array.isArray((await (await get("/api/site")).json()).navigation)) throw Error("Public site API failed");
+          JS
+          docker tag "$CANDIDATE" portfolio-app:latest
+          trap - EXIT
+          if docker container inspect "$previous" >/dev/null 2>&1; then docker rm "$previous"; fi
+          docker image rm "$CANDIDATE"

@@ -1,0 +1,25 @@
+name: mrh-portfolio-dev
+services:
+  db:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: portfolio_dev
+      MONGO_INITDB_ROOT_PASSWORD: ${DEV_DB_PASSWORD:?}
+    volumes:
+      - dev_db:/data/db
+      - dev_db_config:/data/configdb
+  app:
+    build: .
+    image: portfolio-app:latest
+    env_file: .env.local
+    depends_on:
+      - db
+    restart: on-failure:5
+    ports:
+      - "127.0.0.1:${LOCAL_PORT:-1707}:80"
+    volumes:
+      - dev_media:/data
+volumes:
+  dev_db:
+  dev_db_config:
+  dev_media:
